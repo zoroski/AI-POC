@@ -1,4 +1,4 @@
-﻿/*
+/*
 README
 ======
 NuGet paket: UglyToad.PdfPig
@@ -158,7 +158,7 @@ class Program
             cites.Add($"({r.Item.Source}, strana {r.Item.Page})");
         }
 
-        var prompt = $"Odgovaraj ISKLJUČIVO na osnovu KONTEKSTA ispod. Ako nešto nije u kontekstu, reci: 'Nema podataka u dokumentima.' Budi sažet i tačan. Ako ima koraka ili liste, prikaži ih numerisano. Na kraj odgovora dodaj kratku listu citata u formatu (izvor.pdf, strana X). KONTEKST: {sb}\nPITANJE: {question}";
+        var prompt = $"Be helpfully, Be concise and accurate. If steps or lists are needed, present them as numbered items. At the end, add a short list of citations in the format (source.pdf, page X). CONTEXT: {sb} QUESTION: {question}";
 
         var answer = await client.ChatAsync(prompt, model);
         Console.WriteLine(answer);
