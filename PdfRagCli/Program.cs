@@ -1,15 +1,15 @@
 /*
 README
 ======
-NuGet paket: UglyToad.PdfPig
+NuGet package: UglyToad.PdfPig
 
 Build:
   dotnet build
 
-Primeri:
+Examples:
   dotnet run -- index ./docs
-  dotnet run -- ask "Koji su glavni API endpointi i pre-rekviziti?"
-  dotnet run -- ask "Kako se autentifikujem?" -k 10 -m openai/gpt-4o-mini
+  dotnet run -- ask "What are the main API endpoints and prerequisites?"
+  dotnet run -- ask "How do I authenticate?" -k 10 -m openai/gpt-4o-mini
 */
 
 using System;
@@ -73,35 +73,58 @@ class Program
     {
         var token = ReadTokenOrThrow();
         var org = Environment.GetEnvironmentVariable("GITHUB_ORG");
-        var pdfs = Directory.GetFiles(folder, "*.pdf", SearchOption.AllDirectories);
-        if (pdfs.Length == 0)
+        var files = Directory.GetFiles(folder, "*.*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                     || f.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                     || f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (files.Length == 0)
         {
-            Console.WriteLine("Nema PDF fajlova.");
+            Console.WriteLine("No documents found.");
             return;
         }
-        Console.WriteLine($"Pronađeno {pdfs.Length} PDF-ova.");
+        Console.WriteLine($"Found {files.Length} documents.");
 
         var items = new List<VectorItem>();
-        foreach (var pdf in pdfs)
+        foreach (var file in files)
         {
-            var pages = ExtractAllText(pdf);
-            foreach (var p in pages)
+            if (file.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
             {
+                var pages = ExtractAllText(file);
+                foreach (var p in pages)
+                {
+                    int chunkIndex = 0;
+                    foreach (var chunk in ChunkText(p.Text, CHUNK_SIZE, CHUNK_OVERLAP))
+                    {
+                        items.Add(new VectorItem
+                        {
+                            Id = Guid.NewGuid(),
+                            Source = Path.GetFileName(file),
+                            Page = p.Page,
+                            ChunkIndex = chunkIndex++,
+                            Text = chunk
+                        });
+                    }
+                }
+            }
+            else
+            {
+                var text = NormalizeWhitespace(File.ReadAllText(file));
                 int chunkIndex = 0;
-                foreach (var chunk in ChunkText(p.Text, CHUNK_SIZE, CHUNK_OVERLAP))
+                foreach (var chunk in ChunkText(text, CHUNK_SIZE, CHUNK_OVERLAP))
                 {
                     items.Add(new VectorItem
                     {
                         Id = Guid.NewGuid(),
-                        Source = Path.GetFileName(pdf),
-                        Page = p.Page,
+                        Source = Path.GetFileName(file),
+                        Page = 0,
                         ChunkIndex = chunkIndex++,
                         Text = chunk
                     });
                 }
             }
         }
-        Console.WriteLine($"Ukupno isečaka: {items.Count}.");
+        Console.WriteLine($"Total chunks: {items.Count}.");
 
         var client = new GitHubModelsClient(token, org);
         const string embedModel = "openai/text-embedding-3-small";
@@ -121,14 +144,14 @@ class Program
 
         var db = new VectorDb { Items = items };
         db.Save(VdbFile);
-        Console.WriteLine($"Vektor baza snimljena u {VdbFile}.");
+        Console.WriteLine($"Vector DB saved to {VdbFile}.");
     }
 
     static async Task AskAsync(string question, int k, string model)
     {
         if (!File.Exists(VdbFile))
         {
-            Console.WriteLine("Nema vektor baze...");
+            Console.WriteLine("Vector DB not found.");
             return;
         }
         var token = ReadTokenOrThrow();
@@ -136,7 +159,7 @@ class Program
         var db = VectorDb.Load(VdbFile);
         if (db.Items.Count == 0)
         {
-            Console.WriteLine("Vektor baza prazna.");
+            Console.WriteLine("Vector DB is empty.");
             return;
         }
         var client = new GitHubModelsClient(token, org);
@@ -155,10 +178,11 @@ class Program
             if (sb.Length + r.Item.Text.Length > MaxContextChars) break;
             sb.AppendLine(r.Item.Text);
             sb.AppendLine();
-            cites.Add($"({r.Item.Source}, strana {r.Item.Page})");
+            var cite = r.Item.Page > 0 ? $"({r.Item.Source}, page {r.Item.Page})" : $"({r.Item.Source})";
+            cites.Add(cite);
         }
 
-        var prompt = $"Be helpfully, Be concise and accurate. If steps or lists are needed, present them as numbered items. At the end, add a short list of citations in the format (source.pdf, page X). CONTEXT: {sb} QUESTION: {question}";
+        var prompt = $"Be helpful, concise, and accurate. If steps or lists are needed, present them as numbered items. At the end, add a short list of citations in the format (source, page X). CONTEXT: {sb} QUESTION: {question}";
 
         var answer = await client.ChatAsync(prompt, model);
         Console.WriteLine(answer);
@@ -207,7 +231,7 @@ class Program
         var token = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
         if (string.IsNullOrWhiteSpace(token))
         {
-            Console.Error.WriteLine("GITHUB_TOKEN nije postavljen.");
+            Console.Error.WriteLine("GITHUB_TOKEN is not set.");
             Environment.Exit(1);
         }
         return token!;
@@ -215,8 +239,8 @@ class Program
 
     static void PrintHelp()
     {
-        Console.WriteLine("index <folder_sa_pdf>");
-        Console.WriteLine("ask \"pitanje\" [-k 8] [-m MODEL]");
+        Console.WriteLine("index <folder_with_documents>");
+        Console.WriteLine("ask \"question\" [-k 8] [-m MODEL]");
     }
 }
 
